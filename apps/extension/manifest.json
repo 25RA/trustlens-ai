@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "TrustLens AI",
+  "version": "1.0.0",
+  "description": "Detect suspicious and manipulated product reviews in real time.",
+  "permissions": ["storage", "scripting", "activeTab", "sidePanel", "tabs"],
+  "host_permissions": ["<all_urls>", "http://127.0.0.1:8000/*"],
+  "action": {
+    "default_title": "TrustLens AI",
+    "default_popup": "src/popup/popup.html"
+  },
+  "background": {
+    "service_worker": "src/background/service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["src/content/content.js"]
+    }
+  ],
+  "side_panel": {
+    "default_path": "src/sidepanel/index.html"
+  }
+}

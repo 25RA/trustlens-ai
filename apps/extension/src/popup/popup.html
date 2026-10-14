@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TrustLens AI</title>
+    <link rel="stylesheet" href="../styles.css" />
+  </head>
+  <body class="popup-shell">
+    <div class="popup-card">
+      <div class="brand-row">
+        <div class="brand">
+          <div class="brand-mark">T</div>
+          <div class="brand-copy">
+            <div class="brand-name">TrustLens</div>
+            <div class="brand-subtitle">Review intelligence</div>
+          </div>
+        </div>
+        <span class="live-pill">Live</span>
+      </div>
+
+      <div class="eyebrow-row">
+        <span class="eyebrow-label">E-commerce trust</span>
+      </div>
+
+      <h1 class="title-block">Review risk scanner</h1>
+
+      <div class="score-panel">
+        <div class="score-box score-box-primary">
+          <div class="label">Trust score</div>
+          <div class="score-value-line">
+            <span id="trustScore" class="score-value">--</span>
+            <span class="score-denominator">/100</span>
+          </div>
+        </div>
+        <div class="score-box score-box-risk">
+          <div class="label">Risk band</div>
+          <div id="riskBand" class="score-value risk-band risk-moderate">--</div>
+        </div>
+      </div>
+
+      <div class="signal-banner">
+        <span class="signal-dot"></span>
+        <span id="signalSummary">Checking marketplace signals…</span>
+      </div>
+
+      <ul id="reasonList" class="reason-list">
+        <li>Scanning product reviews…</li>
+      </ul>
+
+      <button id="open-sidepanel" class="primary-button">Open TrustLens panel</button>
+    </div>
+
+    <script src="./popup.js"></script>
+  </body>
+</html>

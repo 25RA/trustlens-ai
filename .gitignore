@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+.env
+*.log
+__pycache__/
+*.pyc
+.venv/
+
+# Large ML datasets - keep locally, don't upload to GitHub
+/services/ml/data/amazon_reviews_test.csv
+/services/ml/data/amazon_reviews_train.csv
+/services/ml/data/merged_review_dataset.parquet
+
+# Local database
+/services/api/trustlens.db

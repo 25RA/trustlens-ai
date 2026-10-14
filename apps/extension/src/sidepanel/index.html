@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TrustLens Side Panel</title>
+    <link rel="stylesheet" href="../styles.css" />
+  </head>
+  <body class="sidepanel-shell">
+    <div class="sidepanel-frame">
+      <div class="panel-header">
+        <div class="brand-block">
+          <div class="brand-mark small">T</div>
+          <div class="brand-copy">
+            <div class="brand-name">TrustLens AI</div>
+          </div>
+        </div>
+        <div class="panel-actions">
+          <button class="icon-button" aria-label="Open help">?</button>
+          <button class="close-button" aria-label="Close panel">×</button>
+        </div>
+      </div>
+
+      <div class="sidepanel-card">
+        <div class="topline-row">
+          <div class="mini-brand">
+            <div class="brand-mark tiny">T</div>
+            <span>TrustLens</span>
+          </div>
+          <span class="live-pill">Live</span>
+        </div>
+
+        <div class="sidepanel-header">
+          <div>
+            <p class="sidepanel-title">Detailed risk analysis</p>
+          </div>
+        </div>
+
+        <div class="sidepanel-score-grid">
+          <div class="metric-box metric-box-primary">
+            <p class="label">Product score</p>
+            <h3 id="detailScore">--</h3>
+          </div>
+          <div class="metric-box metric-box-risk">
+            <p class="label">Risk band</p>
+            <h3 id="detailRisk">--</h3>
+          </div>
+        </div>
+
+        <div class="suspicious-list">
+          <div class="suspicious-row"><span>Duplicate wording</span><span id="cluster1">--</span></div>
+          <div class="suspicious-row"><span>Review burst</span><span id="cluster2">--</span></div>
+          <div class="suspicious-row"><span>Seller campaign</span><span id="cluster3">--</span></div>
+        </div>
+
+        <div id="summaryBadge" class="summary-badge">Scanning product reviews...</div>
+      </div>
+    </div>
+
+    <script src="./sidepanel.js"></script>
+  </body>
+</html>

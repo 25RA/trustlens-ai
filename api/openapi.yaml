@@ -1,0 +1,173 @@
+openapi: 3.0.3
+info:
+  title: TrustLens AI Review Trust API
+  version: 1.0.0
+  description: Production API for suspicious review detection, trust scores, and analytics.
+servers:
+  - url: https://api.trustlens.ai/v1
+paths:
+  /auth/register:
+    post:
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: User created
+
+  /auth/login:
+    post:
+      summary: Login and receive tokens
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Auth success
+
+  /reviews/analyze:
+    post:
+      summary: Analyze a single review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewAnalysisRequest'
+      responses:
+        '200':
+          description: Review analyzed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewAnalysisResponse'
+
+  /reviews/batch-analyze:
+    post:
+      summary: Analyze multiple reviews
+      responses:
+        '200':
+          description: Batch analysis result
+
+  /products/{product_id}/trust:
+    get:
+      summary: Get trust score for a product
+      parameters:
+        - in: path
+          name: product_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Product trust summary
+
+  /sellers/{seller_id}/risk:
+    get:
+      summary: Get risk score for a seller
+      parameters:
+        - in: path
+          name: seller_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Seller risk summary
+
+  /dashboard/overview:
+    get:
+      summary: Get overview metrics
+      responses:
+        '200':
+          description: Dashboard metrics
+
+  /alerts:
+    get:
+      summary: List alerts
+      responses:
+        '200':
+          description: Alert list
+
+components:
+  schemas:
+    RegisterRequest:
+      type: object
+      required: [email, password, full_name]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+        full_name:
+          type: string
+        company_name:
+          type: string
+        role:
+          type: string
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+
+    ReviewAnalysisRequest:
+      type: object
+      required: [product_id, reviewer_id, review_text, rating]
+      properties:
+        product_id:
+          type: string
+        reviewer_id:
+          type: string
+        review_text:
+          type: string
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        review_title:
+          type: string
+        marketplace_id:
+          type: string
+
+    ReviewAnalysisResponse:
+      type: object
+      properties:
+        review_id:
+          type: string
+        label:
+          type: string
+          enum: [Likely Genuine, Needs Review, Suspicious]
+        confidence:
+          type: number
+        risk_score:
+          type: number
+        reasons:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        product:
+          type: object
+        seller:
+          type: object
+
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
