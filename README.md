@@ -84,6 +84,8 @@ For additional details, see [Architecture](docs/architecture.md).
 
 <!-- Add screenshots of the Chrome extension here -->
 
+### Chrome Extension
+
 | Extension Popup | Extension Side Panel |
 |:---:|:---:|
 | ![TrustLens extension popup](docs/images/extension-popup.png) | ![TrustLens extension side panel](docs/images/extension-sidepanel.png) |
