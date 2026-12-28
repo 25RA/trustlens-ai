@@ -234,15 +234,11 @@ npm run build
 
 ## Dataset and Model
 
-The trained model is included at:
+The trained model is included in the repository at:
 
 `services/ml/models/review_fraud_model.joblib`
 
-It can be used for inference without downloading the original training dataset.
-
-The training dataset is not included in this repository because its upstream provenance and redistribution license have not been established.
-
-Retraining requires an independently obtained and authorized dataset with the expected `label` and `text_` columns. The expected labels are `CG` and `OR`.
+The training dataset is not included in this repository.
 
 Training pipeline:
 
@@ -251,7 +247,6 @@ Training pipeline:
 Experiment notebook:
 
 `services/ml/notebooks/review_fraud_experiments.ipynb`
-
 ## Limitations
 
 - The model classifies individual review text; it does not analyze reviewer history or purchasing behaviour.
