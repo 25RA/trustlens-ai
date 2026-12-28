@@ -1,12 +1,25 @@
 openapi: 3.0.3
 info:
-  title: TrustLens AI Review Trust API
+  title: TrustLens AI Review Classification API
   version: 1.0.0
-  description: Production API for suspicious review detection, trust scores, and analytics.
+  description: >
+    FastAPI service for stateless computer-generated (CG) vs. original (OR)
+    review text classification, health checks, and JWT authentication.
 servers:
-  - url: https://api.trustlens.ai/v1
+  - url: http://127.0.0.1:8000
 paths:
-  /auth/register:
+  /health:
+    get:
+      summary: API and ML model readiness check
+      responses:
+        '200':
+          description: Health and model readiness status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /api/v1/auth/register:
     post:
       summary: Register a new user
       requestBody:
@@ -17,23 +30,48 @@ paths:
               $ref: '#/components/schemas/RegisterRequest'
       responses:
         '201':
-          description: User created
+          description: User created and bearer token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation error (including passwords > 72 UTF-8 bytes)
 
-  /auth/login:
+  /api/v1/auth/login:
     post:
-      summary: Login and receive tokens
+      summary: Login and receive bearer token
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/LoginRequest'
       responses:
         '200':
-          description: Auth success
+          description: Authentication succeeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation error
 
-  /reviews/analyze:
+  /api/v1/reviews/analyze:
     post:
-      summary: Analyze a single review
+      summary: Classify a single review (CG vs. OR)
       requestBody:
         required: true
         content:
@@ -42,61 +80,47 @@ paths:
               $ref: '#/components/schemas/ReviewAnalysisRequest'
       responses:
         '200':
-          description: Review analyzed
+          description: Review classified and persisted
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReviewAnalysisResponse'
-
-  /reviews/batch-analyze:
-    post:
-      summary: Analyze multiple reviews
-      responses:
-        '200':
-          description: Batch analysis result
-
-  /products/{product_id}/trust:
-    get:
-      summary: Get trust score for a product
-      parameters:
-        - in: path
-          name: product_id
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Product trust summary
-
-  /sellers/{seller_id}/risk:
-    get:
-      summary: Get risk score for a seller
-      parameters:
-        - in: path
-          name: seller_id
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Seller risk summary
-
-  /dashboard/overview:
-    get:
-      summary: Get overview metrics
-      responses:
-        '200':
-          description: Dashboard metrics
-
-  /alerts:
-    get:
-      summary: List alerts
-      responses:
-        '200':
-          description: Alert list
+        '422':
+          description: Validation error (review_text < 5 non-whitespace chars or rating out of 1..5)
+        '503':
+          description: ML model artifact unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Database or internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
 components:
   schemas:
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        api:
+          type: string
+        model_ready:
+          type: boolean
+        model_status:
+          type: string
+          enum: [loaded, unavailable]
+        task:
+          type: string
+        scikit_learn_version:
+          type: string
+          nullable: true
+
     RegisterRequest:
       type: object
       required: [email, password, full_name]
@@ -106,12 +130,17 @@ components:
           format: email
         password:
           type: string
+          minLength: 8
+          maxLength: 72
+          description: Must not exceed 72 UTF-8 bytes.
         full_name:
           type: string
         company_name:
           type: string
+          nullable: true
         role:
           type: string
+          default: admin
 
     LoginRequest:
       type: object
@@ -119,27 +148,47 @@ components:
       properties:
         email:
           type: string
+          format: email
         password:
           type: string
+          minLength: 1
+          maxLength: 72
+
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          default: bearer
 
     ReviewAnalysisRequest:
       type: object
-      required: [product_id, reviewer_id, review_text, rating]
+      required: [product_id, review_text, rating]
       properties:
         product_id:
           type: string
+        seller_id:
+          type: string
+          nullable: true
         reviewer_id:
           type: string
+          nullable: true
         review_text:
           type: string
+          minLength: 5
+          maxLength: 10000
         rating:
           type: integer
           minimum: 1
           maximum: 5
         review_title:
           type: string
+          nullable: true
         marketplace_id:
           type: string
+          nullable: true
 
     ReviewAnalysisResponse:
       type: object
@@ -148,26 +197,49 @@ components:
           type: string
         label:
           type: string
-          enum: [Likely Genuine, Needs Review, Suspicious]
+          enum: [Likely Genuine, Suspicious]
         confidence:
           type: number
+          description: Raw predicted class probability from LogisticRegression.
         risk_score:
           type: number
+          description: Raw CG-class suspicion probability scaled 0-100.
+        burst_score:
+          type: number
+          description: Unavailable in stateless mode (0.0).
+        reviewer_risk:
+          type: number
+          description: Unavailable in stateless mode (0.0).
+        seller_anomaly_score:
+          type: number
+          description: Unavailable in stateless mode (0.0).
+        graph_suspicion_cluster:
+          type: number
+          description: Unavailable in stateless mode (0.0).
+        explanation_tags:
+          type: array
+          items:
+            type: string
         reasons:
           type: array
           items:
             type: string
         summary:
           type: string
+          nullable: true
         product:
           type: object
+          nullable: true
         seller:
           type: object
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
 
     ErrorResponse:
       type: object
       properties:
-        code:
-          type: string
-        message:
+        detail:
           type: string

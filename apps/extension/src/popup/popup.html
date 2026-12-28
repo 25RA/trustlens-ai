@@ -7,50 +7,54 @@
     <link rel="stylesheet" href="../styles.css" />
   </head>
   <body class="popup-shell">
-    <div class="popup-card">
-      <div class="brand-row">
-        <div class="brand">
-          <div class="brand-mark">T</div>
-          <div class="brand-copy">
-            <div class="brand-name">TrustLens</div>
-            <div class="brand-subtitle">Review intelligence</div>
-          </div>
-        </div>
-        <span class="live-pill">Live</span>
-      </div>
-
-      <div class="eyebrow-row">
-        <span class="eyebrow-label">E-commerce trust</span>
-      </div>
-
-      <h1 class="title-block">Review risk scanner</h1>
-
-      <div class="score-panel">
-        <div class="score-box score-box-primary">
-          <div class="label">Trust score</div>
-          <div class="score-value-line">
-            <span id="trustScore" class="score-value">--</span>
-            <span class="score-denominator">/100</span>
-          </div>
-        </div>
-        <div class="score-box score-box-risk">
-          <div class="label">Risk band</div>
-          <div id="riskBand" class="score-value risk-band risk-moderate">--</div>
+    <header class="console-header">
+      <div class="console-brand">
+        <div class="console-mark" aria-hidden="true">TL</div>
+        <div>
+          <div class="console-title">TrustLens</div>
+          <div class="console-subtitle">INTELLIGENCE CONSOLE</div>
         </div>
       </div>
+      <span id="statePill" class="state-pill">IDLE</span>
+    </header>
 
-      <div class="signal-banner">
-        <span class="signal-dot"></span>
-        <span id="signalSummary">Checking marketplace signals…</span>
-      </div>
-
-      <ul id="reasonList" class="reason-list">
-        <li>Scanning product reviews…</li>
-      </ul>
-
-      <button id="open-sidepanel" class="primary-button">Open TrustLens panel</button>
+    <div class="command-bar">
+      <button id="scanButton" type="button" class="btn-primary">Scan this page</button>
+      <button id="openSidepanelButton" type="button" class="btn-secondary">Workspace</button>
     </div>
 
-    <script src="./popup.js"></script>
+    <div id="metricsSection" class="telemetry-grid hidden">
+      <div class="telemetry-cell">
+        <div class="micro-label">Analyzed</div>
+        <div id="analyzedValue" class="telemetry-value">0 / 0</div>
+      </div>
+      <div class="telemetry-cell">
+        <div class="micro-label">Avg CG Risk</div>
+        <div id="avgScoreValue" class="telemetry-value">--</div>
+        <div class="telemetry-bar">
+          <div id="avgScoreBar" class="telemetry-bar__fill" style="width: 0%"></div>
+        </div>
+      </div>
+      <div class="telemetry-cell">
+        <div class="micro-label">CG : OR</div>
+        <div id="splitValue" class="telemetry-value">
+          <span class="split-cg">0</span> : <span class="split-or">0</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="statusNotice" class="console-notice" role="status" aria-live="polite">
+      <div id="noticeTitle" class="console-notice__title">STANDBY</div>
+      <div id="noticeBody">Click Scan this page to extract up to 8 visible reviews for stateless CG-vs-OR scoring.</div>
+    </div>
+
+    <main id="reviewList" class="ledger-scroll hidden" aria-label="Analyzed reviews"></main>
+
+    <footer class="console-footer">
+      <span>STATELESS CG-VS-OR</span>
+      <span>TEXT + LINGUISTIC ONLY</span>
+    </footer>
+
+    <script type="module" src="./popup.js"></script>
   </body>
 </html>

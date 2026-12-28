@@ -1,99 +1,193 @@
-const API_BASE_URL = 'http://127.0.0.1:8000';
+import {
+  aggregateResults,
+  analyzeSingleReview,
+  checkBackendHealth,
+  classifyScriptInjectionError,
+  getTabStorageKey,
+  MAX_REVIEWS_PER_SCAN,
+  truncateText,
+  validateRuntimeMessage,
+} from '../shared/logic.js';
 
-async function analyzeReview(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/v1/reviews/analyze`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(payload)
-  });
+async function getActiveTab() {
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tabs[0] || null;
+}
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Backend rejected review analysis: ${response.status} ${errorText}`);
+async function writeTabState(tabId, payload) {
+  const key = getTabStorageKey(tabId);
+  await chrome.storage.local.set({ [key]: payload });
+  return payload;
+}
+
+async function readTabState(tabId) {
+  const key = getTabStorageKey(tabId);
+  const stored = await chrome.storage.local.get([key]);
+  return stored[key] || null;
+}
+
+async function runUserTriggeredScan(requestedTabId) {
+  const activeTab = requestedTabId !== undefined ? await chrome.tabs.get(requestedTabId).catch(() => null) : await getActiveTab();
+  if (!activeTab || typeof activeTab.id !== 'number') {
+    return {
+      state: 'error',
+      error: {
+        kind: 'validation',
+        title: 'No active tab',
+        message: 'Open a standard web page before scanning.',
+      },
+    };
   }
 
-  return await response.json();
+  const tabId = activeTab.id;
+  const pageUrl = activeTab.url || '';
+
+  if (pageUrl.startsWith('chrome://') || pageUrl.startsWith('edge://') || pageUrl.startsWith('chrome-extension://')) {
+    return await writeTabState(tabId, {
+      state: 'error',
+      tabId,
+      pageUrl,
+      updatedAt: new Date().toISOString(),
+      error: {
+        kind: 'validation',
+        title: 'Unsupported page',
+        message: 'Browser internal pages cannot be scanned.',
+      },
+    });
+  }
+
+  await writeTabState(tabId, {
+    state: 'scanning',
+    tabId,
+    pageUrl,
+    updatedAt: new Date().toISOString(),
+  });
+
+  const healthCheck = await checkBackendHealth();
+  if (!healthCheck.ok) {
+    return await writeTabState(tabId, {
+      state: 'error',
+      tabId,
+      pageUrl,
+      updatedAt: new Date().toISOString(),
+      health: healthCheck.health || null,
+      error: healthCheck.error,
+    });
+  }
+
+  let extracted;
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['src/content/content.js'],
+    });
+    extracted = results?.[0]?.result;
+    if (!extracted || typeof extracted !== 'object') {
+      return await writeTabState(tabId, {
+        state: 'error',
+        tabId,
+        pageUrl,
+        updatedAt: new Date().toISOString(),
+        health: healthCheck.health,
+        error: classifyScriptInjectionError('Extractor returned no result.'),
+      });
+    }
+  } catch (error) {
+    return await writeTabState(tabId, {
+      state: 'error',
+      tabId,
+      pageUrl,
+      updatedAt: new Date().toISOString(),
+      health: healthCheck.health,
+      error: classifyScriptInjectionError(error?.message),
+    });
+  }
+
+  const reviewList = Array.isArray(extracted.reviews) ? extracted.reviews.slice(0, MAX_REVIEWS_PER_SCAN) : [];
+  if (reviewList.length === 0) {
+    const emptyState = aggregateResults(0, [], { hasReviewSection: Boolean(extracted.hasReviewSection) });
+    return await writeTabState(tabId, {
+      ...emptyState,
+      tabId,
+      pageUrl: extracted.pageUrl || pageUrl,
+      updatedAt: new Date().toISOString(),
+      health: healthCheck.health,
+    });
+  }
+
+  const analyzedItems = [];
+  for (const review of reviewList) {
+    const res = await analyzeSingleReview(review);
+    if (res.ok) {
+      analyzedItems.push({
+        status: 'ok',
+        review_text: truncateText(review.review_text, 160),
+        label: res.data.label,
+        confidence: res.data.confidence,
+        risk_score: res.data.risk_score,
+        explanation_tags: Array.isArray(res.data.explanation_tags) ? res.data.explanation_tags : [],
+        reasons: Array.isArray(res.data.reasons) ? res.data.reasons : [],
+      });
+    } else {
+      analyzedItems.push({
+        status: 'failed',
+        review_text: truncateText(review.review_text, 160),
+        error: res.error,
+      });
+    }
+  }
+
+  const aggregated = aggregateResults(reviewList.length, analyzedItems);
+  return await writeTabState(tabId, {
+    ...aggregated,
+    tabId,
+    pageUrl: extracted.pageUrl || pageUrl,
+    updatedAt: new Date().toISOString(),
+    health: healthCheck.health,
+  });
 }
 
-function resolveVerdict(items) {
-  const suspicious = items.some((item) => item.label === 'Suspicious');
-  const averageRisk = items.reduce((sum, item) => sum + Number(item.risk_score || 0), 0) / (items.length || 1);
-
-  return {
-    trustScore: Math.max(0, Math.min(100, Math.round(100 - averageRisk))),
-    label: suspicious ? 'Suspicious' : 'Likely Genuine',
-    riskBand: suspicious ? 'High' : 'Moderate',
-    reasons: items.flatMap((item) => item.reasons || []),
-    summary: suspicious
-      ? 'Suspicious review pattern detected across multiple signals.'
-      : 'Review language and behavior look consistent with authentic customer activity.',
-    items
-  };
-}
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.local.remove(getTabStorageKey(tabId));
+});
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.type === 'product-page-scan') {
-    (async () => {
-      try {
-        const items = [];
-        const reviewList = Array.isArray(message.payload?.reviews) ? message.payload.reviews : [];
+  const check = validateRuntimeMessage(message, sender, chrome.runtime.id);
+  if (!check.valid) {
+    sendResponse({ state: 'error', error: { kind: 'validation', title: 'Rejected', message: check.reason } });
+    return false;
+  }
 
-        for (const review of reviewList) {
-          const payload = {
-            product_id: review.product_id || message.payload?.product_id || 'product_unknown',
-            seller_id: review.seller_id || message.payload?.seller_id || 'seller_unknown',
-            reviewer_id: review.reviewer_id || `reviewer_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
-            review_text: review.review_text || '',
-            review_title: review.review_title || 'Marketplace review',
-            rating: review.rating || 5,
-            marketplace_id: review.marketplace_id || message.payload?.marketplace_id || 'browser-market'
-          };
-
-          if (!payload.review_text || payload.review_text.length < 8) continue;
-
-          const result = await analyzeReview(payload);
-          items.push(result);
-        }
-
-        const result = items.length
-          ? resolveVerdict(items)
-          : {
-              trustScore: 74,
-              label: 'Likely Genuine',
-              riskBand: 'Moderate',
-              reasons: ['No review signals available for this page.'],
-              summary: 'Unable to evaluate enough review content on this page.',
-              items: []
-            };
-
-        chrome.storage.local.set({ trustlensResult: result }, () => {
-          sendResponse(result);
-        });
-      } catch (error) {
-        const fallback = {
-          trustScore: 74,
-          label: 'Likely Genuine',
-          riskBand: 'Moderate',
-          reasons: ['Unable to connect to TrustLens backend.'],
-          summary: `Backend unavailable: ${error.message}`,
-          items: []
-        };
-
-        chrome.storage.local.set({ trustlensResult: fallback }, () => {
-          sendResponse(fallback);
-        });
-      }
-    })();
-
+  if (message.type === 'scan-active-tab') {
+    runUserTriggeredScan(message.tabId)
+      .then((result) => sendResponse(result))
+      .catch((err) =>
+        sendResponse({
+          state: 'error',
+          error: { kind: 'server', title: 'Scan failed', message: err?.message || 'Unexpected error.' },
+        }),
+      );
     return true;
   }
 
-  if (message.type === 'get-trustlens-result') {
-    chrome.storage.local.get(['trustlensResult'], (items) => {
-      sendResponse(items.trustlensResult || null);
-    });
+  if (message.type === 'get-tab-result') {
+    (async () => {
+      const tab = message.tabId !== undefined ? { id: message.tabId } : await getActiveTab();
+      if (!tab || typeof tab.id !== 'number') {
+        sendResponse({ state: 'idle' });
+        return;
+      }
+      const stored = await readTabState(tab.id);
+      if (!stored) {
+        sendResponse({ state: 'idle', tabId: tab.id });
+        return;
+      }
+      if (tab.url && stored.pageUrl && tab.url !== stored.pageUrl) {
+        sendResponse({ state: 'idle', tabId: tab.id });
+        return;
+      }
+      sendResponse(stored);
+    })();
     return true;
   }
 

@@ -1,84 +1,121 @@
 from __future__ import annotations
 
-import json
+import logging
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import joblib
+import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 MODEL_PATH = Path(__file__).resolve().parents[3] / 'ml' / 'models' / 'review_fraud_model.joblib'
 
+PROMOTIONAL_PATTERN = re.compile(
+    r'(?:amazing|great|love|excellent|perfect|best|must buy|highly recommend|worth it|superb|terrible|never again)',
+    flags=re.IGNORECASE,
+)
 
+LINGUISTIC_FEATURE_COLUMNS = [
+    'review_text_len',
+    'word_count',
+    'avg_word_length',
+    'repetition_ratio',
+    'exclamation_count',
+    'uppercase_ratio',
+    'digit_count',
+    'sentiment_boost',
+]
+
+
+class ModelNotReadyError(RuntimeError):
+    """Raised when the ML artifact is missing, incompatible, or cannot run inference."""
+
+
+@lru_cache(maxsize=1)
 def load_model_artifact() -> dict[str, Any]:
     if not MODEL_PATH.exists():
-        raise FileNotFoundError(f'Model artifact not found at {MODEL_PATH}')
-    return joblib.load(MODEL_PATH)
+        logger.error('Model artifact missing at expected location.')
+        raise ModelNotReadyError('Review classification model artifact is unavailable.')
+    try:
+        artifact = joblib.load(MODEL_PATH)
+    except Exception as exc:
+        logger.exception('Failed to deserialize ML model artifact.')
+        raise ModelNotReadyError('Review classification model failed to load.') from exc
+
+    if 'pipeline' not in artifact and not ('vectorizer' in artifact and 'model' in artifact):
+        logger.error('Loaded model artifact is missing required pipeline keys.')
+        raise ModelNotReadyError('Review classification model artifact is invalid.')
+    return artifact
 
 
-def _build_behavioral_features(
-    review_text: str,
-    rating: int | float | None = None,
-    seller_id: str | None = None,
-    reviewer_id: str | None = None,
-) -> dict[str, float]:
+def init_model() -> bool:
+    """Eagerly load the model artifact during application startup."""
+    try:
+        load_model_artifact()
+        return True
+    except ModelNotReadyError:
+        return False
+
+
+def clear_model_cache() -> None:
+    load_model_artifact.cache_clear()
+
+
+def get_model_status() -> dict[str, Any]:
+    try:
+        artifact = load_model_artifact()
+        metadata = artifact.get('metadata', {})
+        return {
+            'model_ready': True,
+            'model_status': 'loaded',
+            'task': 'CG-vs-OR review classification',
+            'scikit_learn_version': metadata.get('scikit_learn_version'),
+        }
+    except ModelNotReadyError:
+        return {
+            'model_ready': False,
+            'model_status': 'unavailable',
+            'task': 'CG-vs-OR review classification',
+            'scikit_learn_version': None,
+        }
+
+
+def extract_single_review_features(review_text: str) -> dict[str, float]:
+    """Compute the exact same row-level linguistic features used during training."""
     text = (review_text or '').strip()
-    words = re.findall(r'\b\w+\b', text.lower())
-    repetition_ratio = len(words) / max(len(set(words)), 1) if words else 0.0
-    suspicious_keywords = {
-        'amazing', 'great', 'love', 'excellent', 'perfect', 'best', 'must buy', 'highly recommend',
-        'worth it', 'superb', 'amazing quality', 'definitely recommend'
-    }
-    sentiment_boost = 1.0 if any(keyword in text.lower() for keyword in suspicious_keywords) else 0.0
-    rating_value = float(rating or 3)
-    rating_deviation = abs(rating_value - 3.0) / 2.0
-    reviewer_count = 1 if not reviewer_id else 2
-    seller_count = 1 if not seller_id else 3
-    reviewer_burst_score = min(1.0, reviewer_count / 6.0)
-    seller_burst_score = min(1.0, seller_count / 8.0)
-    seller_anomaly_score = min(1.0, (seller_burst_score * 0.7) + (rating_deviation * 0.3))
-    reviewer_risk_score = min(1.0, (reviewer_burst_score * 0.8) + (sentiment_boost * 0.2))
-    timestamp_burst_score = 0.2 if len(text) > 180 else 0.0
-    suspicion_signal_score = min(
-        1.0,
-        sentiment_boost * 0.25
-        + repetition_ratio * 0.15
-        + reviewer_risk_score * 0.35
-        + seller_anomaly_score * 0.25
-        + timestamp_burst_score * 0.2,
-    )
+    tokens = re.findall(r'\b\w+\b', text.lower())
+    alpha_count = sum(1 for c in text if c.isalpha())
+    upper_count = sum(1 for c in text if c.isupper())
 
     return {
         'review_text_len': float(len(text)),
-        'sentiment_boost': float(sentiment_boost),
-        'repetition_ratio': float(min(repetition_ratio, 4.0)),
-        'rating_deviation': float(rating_deviation),
-        'review_count_per_reviewer': float(reviewer_count),
-        'reviewer_burst_score': float(reviewer_burst_score),
-        'seller_burst_score': float(seller_burst_score),
-        'seller_anomaly_score': float(seller_anomaly_score),
-        'reviewer_risk_score': float(reviewer_risk_score),
-        'timestamp_burst_score': float(timestamp_burst_score),
-        'suspicion_signal_score': float(suspicion_signal_score),
+        'word_count': float(len(text.split())),
+        'avg_word_length': float(np.mean([len(w) for w in tokens])) if tokens else 0.0,
+        'repetition_ratio': float(len(tokens) / max(len(set(tokens)), 1)) if tokens else 0.0,
+        'exclamation_count': float(text.count('!')),
+        'uppercase_ratio': float(upper_count / max(alpha_count, 1)),
+        'digit_count': float(sum(1 for c in text if c.isdigit())),
+        'sentiment_boost': 1.0 if PROMOTIONAL_PATTERN.search(text) else 0.0,
     }
 
 
-def _score_with_heuristics(review_text: str, rating: int | float | None = None, seller_id: str | None = None, reviewer_id: str | None = None) -> tuple[float, list[str]]:
-    features = _build_behavioral_features(review_text, rating, seller_id, reviewer_id)
-    heuristic_score = features['suspicion_signal_score']
+def _build_explanation_tags(features: dict[str, float]) -> list[str]:
     tags: list[str] = []
-    if features['reviewer_burst_score'] > 0.45:
-        tags.append('same reviewer pattern')
-    if features['timestamp_burst_score'] > 0.15:
-        tags.append('timestamp burst')
-    if features['seller_anomaly_score'] > 0.5:
-        tags.append('seller cluster anomaly')
-    if features['repetition_ratio'] > 1.3 or features['sentiment_boost'] > 0.5:
-        tags.append('exaggerated sentiment pattern')
+    if features['repetition_ratio'] > 1.35:
+        tags.append('high word repetition')
+    if features['sentiment_boost'] > 0.5:
+        tags.append('promotional phrasing')
+    if features['exclamation_count'] >= 2:
+        tags.append('multiple exclamation marks')
+    if features['review_text_len'] < 40:
+        tags.append('very short review')
     if not tags:
-        tags = ['consistent neutral review pattern']
-    return float(heuristic_score), tags
+        tags.append('standard linguistic profile')
+    return tags
 
 
 def predict_review_suspicion(
@@ -88,66 +125,56 @@ def predict_review_suspicion(
     reviewer_id: str | None = None,
 ) -> dict[str, Any]:
     artifact = load_model_artifact()
-    heuristic_score, explanation_tags = _score_with_heuristics(review_text, rating, seller_id, reviewer_id)
+    features = extract_single_review_features(review_text)
+    numeric_columns = artifact.get('numeric_feature_columns', LINGUISTIC_FEATURE_COLUMNS)
 
-    if 'pipeline' in artifact:
-        numeric_columns = artifact.get('numeric_feature_columns', [
-            'review_text_len',
-            'sentiment_boost',
-            'repetition_ratio',
-            'rating_deviation',
-            'review_count_per_reviewer',
-            'reviewer_burst_score',
-            'seller_burst_score',
-            'seller_anomaly_score',
-            'reviewer_risk_score',
-            'timestamp_burst_score',
-            'suspicion_signal_score',
-        ])
-        feature_row = _build_behavioral_features(review_text, rating, seller_id, reviewer_id)
-        model_df = pd.DataFrame([{**{'review_text': review_text}, **{key: feature_row.get(key, 0.0) for key in numeric_columns}}])
-        probas = artifact['pipeline'].predict_proba(model_df[['review_text', *numeric_columns]])[0]
-        base_probability = float(probas[1]) if len(probas) > 1 else 0.0
-    else:
-        vectorizer = artifact['vectorizer']
-        model = artifact['model']
-        text_vector = vectorizer.transform([review_text])
-        proba = model.predict_proba(text_vector)[0]
-        base_probability = float(proba[1]) if len(proba) > 1 else 0.0
+    try:
+        if 'pipeline' in artifact:
+            row = {'review_text': (review_text or '').strip(), **{k: features.get(k, 0.0) for k in numeric_columns}}
+            model_df = pd.DataFrame([row])
+            probas = artifact['pipeline'].predict_proba(model_df[['review_text', *numeric_columns]])[0]
+            suspicious_probability = float(probas[1]) if len(probas) > 1 else 0.0
+        else:
+            vectorizer = artifact['vectorizer']
+            model = artifact['model']
+            text_vector = vectorizer.transform([review_text])
+            proba = model.predict_proba(text_vector)[0]
+            suspicious_probability = float(proba[1]) if len(proba) > 1 else 0.0
+    except Exception as exc:
+        logger.exception('Model prediction failed.')
+        raise ModelNotReadyError('Review classification inference failed.') from exc
 
-    combined_probability = min(0.99, max(0.01, (base_probability * 0.7) + (heuristic_score * 0.3)))
-    pred = int(combined_probability >= 0.5)
-
-    suspicious_probability = float(combined_probability)
+    pred = int(suspicious_probability >= 0.5)
     genuine_probability = 1.0 - suspicious_probability
+    explanation_tags = _build_explanation_tags(features)
 
     if pred == 1:
         label = 'Suspicious'
         confidence = round(suspicious_probability, 4)
         reasons = [
-            'The review matches suspicious behavioral patterns linked to fraudulent review activity.',
-            'The model combines text likelihood with burst, seller, and reviewer anomaly signals.',
-            *[f'Additional signal: {tag}.' for tag in explanation_tags[:3]],
+            'Text and linguistic features match patterns associated with computer-generated (CG) reviews.',
+            *[f'Observed linguistic signal: {tag}.' for tag in explanation_tags[:3]],
         ]
     else:
         label = 'Likely Genuine'
         confidence = round(genuine_probability, 4)
         reasons = [
-            'The review text is consistent with authentic consumer language and normal review patterns.',
-            'No strong manipulated review signature was detected after behavioral scoring.',
-            *[f'Additional signal: {tag}.' for tag in explanation_tags[:2]],
+            'Text and linguistic profile align with original (OR) human-written reviews in the training distribution.',
+            *[f'Observed linguistic signal: {tag}.' for tag in explanation_tags[:2]],
         ]
 
-    behavioral = _build_behavioral_features(review_text, rating, seller_id, reviewer_id)
     return {
         'label': label,
         'confidence': confidence,
-        'risk_score': round(confidence * 100, 2),
+        'risk_score': round(suspicious_probability * 100, 2),
         'reasons': reasons,
-        'summary': 'Reviewed using the trained suspicious review model plus behavioral fraud signals.',
-        'burst_score': round(behavioral['reviewer_burst_score'], 4),
-        'reviewer_risk': round(behavioral['reviewer_risk_score'], 4),
-        'seller_anomaly_score': round(behavioral['seller_anomaly_score'], 4),
-        'graph_suspicion_cluster': round(behavioral['suspicion_signal_score'], 4),
+        'summary': (
+            'Scored using TF-IDF + linguistic LogisticRegression pipeline (CG-vs-OR stateless single-review mode; '
+            'historical burst, reviewer, seller, and graph signals are unavailable).'
+        ),
+        'burst_score': 0.0,
+        'reviewer_risk': 0.0,
+        'seller_anomaly_score': 0.0,
+        'graph_suspicion_cluster': 0.0,
         'explanation_tags': explanation_tags,
     }

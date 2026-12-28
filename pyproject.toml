@@ -1,8 +1,11 @@
 [project]
 name = "trustlens-ai"
 version = "0.1.0"
-description = "TrustLens AI - review trust intelligence platform"
-requires-python = ">=3.11"
+description = "TrustLens AI - CG-vs-OR review classification platform"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["services/api/tests", "services/ml/tests"]
 
 [tool.black]
 line-length = 100

@@ -1,12 +1,27 @@
 from __future__ import annotations
 
-import json
+import re
 from pathlib import Path
 from typing import Iterable
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 
+PROMOTIONAL_PATTERN = re.compile(
+    r'(?:amazing|great|love|excellent|perfect|best|must buy|highly recommend|worth it|superb|terrible|never again)',
+    flags=re.IGNORECASE,
+)
+
+LINGUISTIC_FEATURE_COLUMNS = [
+    'review_text_len',
+    'word_count',
+    'avg_word_length',
+    'repetition_ratio',
+    'exclamation_count',
+    'uppercase_ratio',
+    'digit_count',
+    'sentiment_boost',
+]
 
 DEFAULT_COLUMN_MAP = {
     'amazon': {
@@ -56,17 +71,7 @@ class UnifiedReviewDatasetBuilder:
     def read_file(self, path: Path) -> pd.DataFrame:
         suffix = path.suffix.lower()
         if suffix == '.csv':
-            sample = pd.read_csv(path, nrows=5)
-            header_like = [str(col).lower() for col in sample.columns]
-            joined = ' '.join(header_like)
-            if any(token in joined for token in ['label', 'text', 'review', 'rating', 'title']):
-                return pd.read_csv(path)
-
-            raw = pd.read_csv(path, header=None)
-            if raw.shape[1] >= 3:
-                raw.columns = ['label', 'title', 'review_text']
-                return raw
-            return raw
+            return pd.read_csv(path)
         if suffix == '.json':
             return pd.read_json(path, lines=True)
         if suffix in {'.parquet', '.pq'}:
@@ -94,33 +99,26 @@ class UnifiedReviewDatasetBuilder:
                 mapped[target] = 'unknown'
             elif chosen is not None:
                 mapped[target] = mapped[chosen]
-
-        if source == 'amazon':
-            mapped['label'] = 'genuine'
-        elif source == 'fake_review':
-            # many fake-review corpora use 0/1 or textual labels; normalize after this step
-            if 'label' not in mapped.columns or mapped['label'].isna().all():
-                mapped['label'] = 'fake'
         return mapped
 
     def standardize_types(self, frame: pd.DataFrame) -> pd.DataFrame:
         standardized = frame.copy()
         standardized['review_text'] = standardized.get('review_text', pd.Series('', index=standardized.index))
-        standardized['review_text'] = standardized['review_text'].fillna('').astype(str)
-
-        standardized['rating'] = pd.to_numeric(standardized.get('rating', pd.Series(3, index=standardized.index)), errors='coerce').fillna(3)
-        standardized['product_id'] = standardized.get('product_id', pd.Series('unknown_product', index=standardized.index)).fillna('unknown_product').astype(str)
-        standardized['reviewer_id'] = standardized.get('reviewer_id', pd.Series('unknown_reviewer', index=standardized.index)).fillna('unknown_reviewer').astype(str)
-        standardized['seller_id'] = standardized.get('seller_id', standardized.get('product_id', pd.Series('unknown_seller', index=standardized.index))).fillna('unknown_seller').astype(str)
-        standardized['review_title'] = standardized.get('review_title', pd.Series('', index=standardized.index)).fillna('').astype(str)
-        standardized['review_date'] = pd.to_datetime(standardized.get('review_date', pd.Series(pd.Timestamp('2024-01-01'), index=standardized.index)), errors='coerce')
+        standardized['review_text'] = standardized['review_text'].fillna('').astype(str).str.strip()
+        standardized['rating'] = pd.to_numeric(
+            standardized.get('rating', pd.Series(3, index=standardized.index)),
+            errors='coerce',
+        ).fillna(3)
         standardized['source_dataset'] = standardized.get('source_dataset', pd.Series('unknown', index=standardized.index))
-        standardized['label'] = standardized.get('label', pd.Series('unknown', index=standardized.index)).fillna('unknown').astype(str)
-        standardized['label'] = standardized['label'].str.lower()
+        standardized['label'] = (
+            standardized.get('label', pd.Series('unknown', index=standardized.index))
+            .fillna('unknown')
+            .astype(str)
+            .str.lower()
+        )
         return standardized
 
     def normalize_label(self, label_series: pd.Series) -> pd.Series:
-        normalized = label_series.copy()
         mapping = {
             'fake': 1,
             'fraud': 1,
@@ -138,22 +136,17 @@ class UnifiedReviewDatasetBuilder:
             'likely_genuine': 0,
             'or': 0,
             'original': 0,
-            'positive': 0,
-            'negative': 0,
             'unknown': np.nan,
             '': np.nan,
         }
 
-        normalized = normalized.astype(str).str.strip().str.lower()
+        normalized = label_series.astype(str).str.strip().str.lower()
         mapped = normalized.map(mapping)
-
-        if mapped.isna().all():
-            return mapped
 
         numeric_mask = normalized.str.fullmatch(r'[-+]?\d+(?:\.\d+)?')
         if numeric_mask.any():
             numeric_vals = pd.to_numeric(normalized[numeric_mask], errors='coerce')
-            mapped.loc[numeric_mask] = numeric_vals.map({0: 0, 1: 1, 2: 1, -1: 1}).fillna(np.nan)
+            mapped.loc[numeric_mask] = numeric_vals.map({0: 0, 1: 1}).fillna(np.nan)
 
         return mapped
 
@@ -171,104 +164,37 @@ class UnifiedReviewDatasetBuilder:
 
         merged = pd.concat(frames, ignore_index=True)
         merged['label_numeric'] = self.normalize_label(merged['label'])
-        merged = merged.dropna(subset=['review_text', 'label_numeric']).reset_index(drop=True)
+        merged = merged.dropna(subset=['review_text', 'label_numeric']).copy()
         merged['review_text'] = merged['review_text'].astype(str).str.strip()
         merged = merged[merged['review_text'].str.len() > 0].copy()
-        return merged
-
-    def export(self, output_path: str | Path) -> pd.DataFrame:
-        out = self.build()
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        out.to_parquet(output_path, index=False)
-        return out
+        merged['label_numeric'] = merged['label_numeric'].astype(int)
+        return merged.reset_index(drop=True)
 
 
-def compute_behavioral_features(df: pd.DataFrame) -> pd.DataFrame:
-    df = df.copy()
-    df['review_text'] = df.get('review_text', pd.Series('', index=df.index)).fillna('').astype(str).str.strip()
-    df['review_text_len'] = df['review_text'].str.len()
-    df['sentiment_boost'] = df['review_text'].str.lower().str.contains(
-        r'(amazing|great|love|excellent|perfect|best|must buy|highly recommend|worth it|superb|terrible|never again)',
-        regex=True,
-        na=False,
-    ).astype(int)
+def extract_linguistic_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Compute leak-free, row-level linguistic features strictly from review_text."""
+    out = df.copy()
+    texts = out.get('review_text', pd.Series('', index=out.index)).fillna('').astype(str).str.strip()
+    out['review_text'] = texts
 
-    token_lists = df['review_text'].str.lower().str.findall(r'\b\w+\b')
-    df['repetition_ratio'] = token_lists.apply(
-        lambda toks: len(toks) / max(len(set(toks)), 1) if toks else 0.0
-    )
+    tokens_list = texts.str.lower().str.findall(r'\b\w+\b')
+    alpha_counts = texts.str.count(r'[A-Za-z]')
+    upper_counts = texts.str.count(r'[A-Z]')
 
-    if 'rating' in df.columns:
-        df['rating'] = pd.to_numeric(df['rating'], errors='coerce').fillna(3)
-        product_rating_mean = df.groupby('product_id')['rating'].transform('mean').fillna(df['rating'])
-        df['rating_deviation'] = (df['rating'] - product_rating_mean).abs()
-    else:
-        df['rating'] = 3
-        df['rating_deviation'] = 0.0
-
-    if 'reviewer_id' in df.columns:
-        df['review_count_per_reviewer'] = df.groupby('reviewer_id')['reviewer_id'].transform('count')
-        max_reviewer_count = max(df['review_count_per_reviewer'].max(), 1)
-        df['reviewer_burst_score'] = (df['review_count_per_reviewer'] / max_reviewer_count).clip(0, 1)
-    else:
-        df['review_count_per_reviewer'] = 1
-        df['reviewer_burst_score'] = 0.0
-
-    if 'seller_id' in df.columns:
-        df['seller_review_count'] = df.groupby('seller_id')['seller_id'].transform('count')
-        max_seller_count = max(df['seller_review_count'].max(), 1)
-        df['seller_burst_score'] = (df['seller_review_count'] / max_seller_count).clip(0, 1)
-    else:
-        df['seller_review_count'] = 1
-        df['seller_burst_score'] = 0.0
-
-    if 'product_id' in df.columns:
-        df['product_review_count'] = df.groupby('product_id')['product_id'].transform('count')
-    else:
-        df['product_review_count'] = 1
-
-    if 'review_date' in df.columns:
-        df['review_date'] = pd.to_datetime(df['review_date'], errors='coerce')
-        df = df.sort_values('review_date').reset_index(drop=True)
-        reviewer_gap_seconds = df.groupby('reviewer_id')['review_date'].diff().dt.total_seconds().fillna(0)
-        seller_gap_seconds = df.groupby('seller_id')['review_date'].diff().dt.total_seconds().fillna(0)
-        df['reviewer_gap_hours'] = reviewer_gap_seconds.div(3600).fillna(0.0)
-        df['seller_gap_hours'] = seller_gap_seconds.div(3600).fillna(0.0)
-        df['timestamp_burst_score'] = (
-            (df['reviewer_gap_hours'] <= 24).astype(float) * 0.7
-            + (df['seller_gap_hours'] <= 24).astype(float) * 0.3
-        )
-    else:
-        df['reviewer_gap_hours'] = 0.0
-        df['seller_gap_hours'] = 0.0
-        df['timestamp_burst_score'] = 0.0
-
-    df['seller_anomaly_score'] = (
-        (df['seller_burst_score'] * 0.7)
-        + (df['rating_deviation'] / max(df['rating_deviation'].max(), 1.0) * 0.3)
-    ).clip(0, 1)
-
-    df['reviewer_risk_score'] = (
-        (df['reviewer_burst_score'] * 0.8)
-        + (df['sentiment_boost'] * 0.2)
-    ).clip(0, 1)
-
-    df['suspicion_signal_score'] = (
-        df['sentiment_boost'] * 0.25
-        + df['repetition_ratio'] * 0.15
-        + df['reviewer_risk_score'] * 0.35
-        + df['seller_anomaly_score'] * 0.25
-        + df['timestamp_burst_score'] * 0.2
-    ).clip(0, 1)
-
-    return df
+    out['review_text_len'] = texts.str.len().astype(float)
+    out['word_count'] = texts.str.split().str.len().astype(float)
+    out['avg_word_length'] = tokens_list.apply(lambda t: float(np.mean([len(w) for w in t])) if t else 0.0)
+    out['repetition_ratio'] = tokens_list.apply(lambda t: len(t) / max(len(set(t)), 1) if t else 0.0)
+    out['exclamation_count'] = texts.str.count('!').astype(float)
+    out['uppercase_ratio'] = (upper_counts / alpha_counts.clip(lower=1)).astype(float)
+    out['digit_count'] = texts.str.count(r'\d').astype(float)
+    out['sentiment_boost'] = texts.str.contains(PROMOTIONAL_PATTERN, regex=True).astype(float)
+    return out
 
 
 if __name__ == '__main__':
-    builder = UnifiedReviewDatasetBuilder('C:/Users/rajaw/OneDrive/Desktop/Project/trustlens-project/services/ml/data')
-    data = builder.build()
-    data = compute_behavioral_features(data)
-    print(data.head())
+    default_data_dir = Path(__file__).resolve().parents[1] / 'data'
+    builder = UnifiedReviewDatasetBuilder(default_data_dir)
+    data = extract_linguistic_features(builder.build())
     print(f'Rows: {len(data)}')
     print(data['label_numeric'].value_counts(dropna=False).to_dict())

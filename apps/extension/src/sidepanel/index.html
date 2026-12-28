@@ -3,60 +3,76 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TrustLens Side Panel</title>
+    <title>TrustLens Forensic Workspace</title>
     <link rel="stylesheet" href="../styles.css" />
   </head>
   <body class="sidepanel-shell">
-    <div class="sidepanel-frame">
-      <div class="panel-header">
-        <div class="brand-block">
-          <div class="brand-mark small">T</div>
-          <div class="brand-copy">
-            <div class="brand-name">TrustLens AI</div>
-          </div>
-        </div>
-        <div class="panel-actions">
-          <button class="icon-button" aria-label="Open help">?</button>
-          <button class="close-button" aria-label="Close panel">×</button>
+    <header class="console-header">
+      <div class="console-brand">
+        <div class="console-mark" aria-hidden="true">TL</div>
+        <div>
+          <div class="console-title">TrustLens</div>
+          <div class="console-subtitle">FORENSIC WORKSPACE</div>
         </div>
       </div>
+      <div class="console-actions">
+        <span id="panelStatePill" class="state-pill">IDLE</span>
+        <button id="helpButton" type="button" class="icon-btn" aria-expanded="false" aria-label="Toggle privacy and scope help">?</button>
+        <button id="closeButton" type="button" class="icon-btn" aria-label="Close side panel">×</button>
+      </div>
+    </header>
 
-      <div class="sidepanel-card">
-        <div class="topline-row">
-          <div class="mini-brand">
-            <div class="brand-mark tiny">T</div>
-            <span>TrustLens</span>
-          </div>
-          <span class="live-pill">Live</span>
-        </div>
+    <div class="context-strip">
+      <span id="contextUrl" class="context-url">Active browser tab</span>
+      <span id="contextTime" class="context-time">--</span>
+    </div>
 
-        <div class="sidepanel-header">
-          <div>
-            <p class="sidepanel-title">Detailed risk analysis</p>
-          </div>
-        </div>
+    <div class="command-bar">
+      <button id="panelScanButton" type="button" class="btn-primary">Scan active tab</button>
+    </div>
 
-        <div class="sidepanel-score-grid">
-          <div class="metric-box metric-box-primary">
-            <p class="label">Product score</p>
-            <h3 id="detailScore">--</h3>
-          </div>
-          <div class="metric-box metric-box-risk">
-            <p class="label">Risk band</p>
-            <h3 id="detailRisk">--</h3>
-          </div>
-        </div>
-
-        <div class="suspicious-list">
-          <div class="suspicious-row"><span>Duplicate wording</span><span id="cluster1">--</span></div>
-          <div class="suspicious-row"><span>Review burst</span><span id="cluster2">--</span></div>
-          <div class="suspicious-row"><span>Seller campaign</span><span id="cluster3">--</span></div>
-        </div>
-
-        <div id="summaryBadge" class="summary-badge">Scanning product reviews...</div>
+    <div id="helpBox" class="console-notice hidden">
+      <div class="console-notice__title">PRIVACY &amp; MODEL SCOPE</div>
+      <div>
+        Extraction runs only on explicit user click. Up to 8 visible reviews are sent to your local FastAPI backend
+        (127.0.0.1:8000) for stateless CG-vs-OR text classification. Chrome requires clicking the toolbar icon on a tab
+        before activeTab access is granted.
       </div>
     </div>
 
-    <script src="./sidepanel.js"></script>
+    <div id="panelMetrics" class="telemetry-grid telemetry-grid--4 hidden">
+      <div class="telemetry-cell">
+        <div class="micro-label">Extracted</div>
+        <div id="detailExtracted" class="telemetry-value">0</div>
+      </div>
+      <div class="telemetry-cell">
+        <div class="micro-label">Analyzed</div>
+        <div id="detailAnalyzed" class="telemetry-value">0</div>
+      </div>
+      <div class="telemetry-cell">
+        <div class="micro-label">Avg CG</div>
+        <div id="detailAvgScore" class="telemetry-value">--</div>
+      </div>
+      <div class="telemetry-cell">
+        <div class="micro-label">CG : OR</div>
+        <div id="detailSplit" class="telemetry-value">
+          <span class="split-cg">0</span> : <span class="split-or">0</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="panelNotice" class="console-notice" role="status" aria-live="polite">
+      <div id="panelNoticeTitle" class="console-notice__title">STANDBY</div>
+      <div id="panelNoticeBody">Select Scan active tab (after invoking TrustLens on this tab) to inspect extracted reviews.</div>
+    </div>
+
+    <main id="detailReviewList" class="ledger-scroll hidden" aria-label="Detailed review investigation ledger"></main>
+
+    <footer class="console-footer">
+      <span>CONFIDENCE = RAW CLASS PROBABILITY</span>
+      <span>RISK = CG SCORE (0–100)</span>
+    </footer>
+
+    <script type="module" src="./sidepanel.js"></script>
   </body>
 </html>

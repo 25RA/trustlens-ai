@@ -1,16 +1,36 @@
+# Dependencies & build artifacts
 node_modules/
 .next/
 out/
-.env
-*.log
+dist/
+*.tsbuildinfo
+
+# Python environments & caches
+.venv/
+venv/
 __pycache__/
 *.pyc
-.venv/
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
 
-# Large ML datasets - keep locally, don't upload to GitHub
-/services/ml/data/amazon_reviews_test.csv
-/services/ml/data/amazon_reviews_train.csv
-/services/ml/data/merged_review_dataset.parquet
+# Environment & local databases
+.env
+.env.local
+*.db
+*.sqlite
+*.sqlite3
+*.log
 
-# Local database
-/services/api/trustlens.db
+# Local backups (never publish)
+.backup_phase*/
+
+# Datasets not authorised for public redistribution (keep locally only)
+services/ml/data/*.csv
+services/ml/data/*.parquet
+services/ml/data/*.pq
+services/ml/data/*.json
+!services/ml/models/review_fraud_model.joblib
+!services/ml/models/training_metrics.json
