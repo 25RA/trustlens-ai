@@ -1,181 +1,260 @@
 # TrustLens AI
 
-TrustLens AI is a monorepo application for classifying product review text as **computer-generated (`CG`)** or **original (`OR`)** using a scikit-learn TF-IDF + linguistic pipeline, served through a FastAPI backend, a Next.js web interface, and a user-triggered Chrome Manifest V3 extension.
+TrustLens AI is a machine learning project that classifies product review text as computer-generated (CG) or original (OR).
 
-## What TrustLens AI Actually Does
+The project combines TF-IDF text features with linguistic features and a Logistic Regression classifier. The model is exposed through a FastAPI backend, a Next.js web application, and a Chrome extension.
 
-- Accepts individual review text via the Next.js web analyzer or the Chrome extension (`Scan this page`).
-- Extracts 8 row-level linguistic features alongside TF-IDF unigrams/bigrams and scores the review with a `LogisticRegression` classifier.
-- Returns `Likely Genuine` (`OR`-like) or `Suspicious` (`CG`-like), raw class `confidence`, a `0–100` CG suspicion `risk_score`, and observed linguistic tags.
-- Persists submitted reviews and basic entity records (`Product`, `Seller`, `Marketplace`, `Reviewer`) to SQLite (verified default; PostgreSQL support remains unverified).
 
-## Main Capabilities
+## Overview
 
-- **FastAPI Backend (`services/api/`):** Health/readiness endpoint (`GET /health`), JWT registration/login (`/api/v1/auth/*` with strict 72-byte bcrypt validation), and single-review classification (`POST /api/v1/reviews/analyze`).
-- **Next.js Web App (`apps/web/`):** Live single-review analyzer with real `/health` status integration, dedicated error states, CSV result export, and preview layouts for secondary analytics routes.
-- **Chrome Extension (`apps/extension/`):** User-triggered Manifest V3 extension using least-privilege `activeTab` + `scripting` permissions, structural review-card extraction with aggregate-rating exclusion, per-tab `chrome.storage.local` state, XSS-safe DOM rendering, and the redesigned **TrustLens Intelligence Console** popup and side panel (separating extracted review text from model interpretation). Live manual testing on a tested Flipkart `/product-reviews/` page extracted and analyzed 6 individual customer reviews (universal marketplace compatibility is not claimed).
-- **ML Pipeline (`services/ml/`):** Reproducible, leak-free training script (`production_training.py`) and experiment notebook (`review_fraud_experiments.ipynb`).
+TrustLens analyzes individual review text and returns a classification:
+
+- **CG:** Classified as computer-generated.
+- **OR:** Classified as original.
+
+Each prediction includes the model's class confidence, a CG suspicion score, and linguistic indicators extracted from the review.
+
+The classification reflects patterns learned from the training dataset. It does not independently establish whether a review is fraudulent or authentic.
+
+## Features
+
+### Review Classification
+- TF-IDF word unigrams and bigrams.
+- Eight linguistic features extracted from review text.
+- Logistic Regression classifier.
+- Individual review analysis through the REST API.
+
+### Web Application
+- Single-review text analysis.
+- API health status and error handling.
+- CSV export of analysis results.
+- Dashboard, products, sellers, and alerts interfaces (static preview data).
+
+### Chrome Extension
+- Chrome Manifest V3.
+- User-triggered review extraction from product pages.
+- Duplicate and aggregate-rating filtering.
+- Individual review analysis through the TrustLens API.
+- Popup and side-panel interfaces.
+- Separate display of extracted review text and model predictions.
+
+The extension has been manually tested on Flipkart product-review pages. Extraction depends on page structure; compatibility with other marketplaces has not been established.
+
+### Backend
+- FastAPI REST API.
+- JWT-based registration and login.
+- SQLAlchemy database integration.
+- Model inference endpoint.
+- SQLite as the verified default database.
 
 ## Architecture
 
-```text
-Next.js Web App (apps/web) ──┐
-                             ├──▶ FastAPI Backend (services/api) ──▶ review_fraud_model.joblib
-Chrome Extension (MV3) ──────┘           │
-                                         ▼
-                              SQLite / SQLAlchemy ORM
+```mermaid
+flowchart TB
+    WEB["Next.js Web Application"]
+    EXT["Chrome Extension (Manifest V3)"]
+
+    API["FastAPI Backend"]
+
+    MODEL["Trained ML Model<br/>TF-IDF + Linguistic Features<br/>Logistic Regression"]
+    DB[("SQLite Database")]
+
+    TRAIN["ML Training Pipeline"]
+    METRICS["training_metrics.json"]
+    ARTIFACT["review_fraud_model.joblib"]
+
+    WEB -->|"HTTP requests"| API
+    EXT -->|"Health check and review analysis"| API
+
+    API -->|"Inference"| MODEL
+    API -->|"SQLAlchemy ORM"| DB
+
+    TRAIN -->|"Exports trained model"| ARTIFACT
+    TRAIN -->|"Writes evaluation results"| METRICS
+    ARTIFACT -->|"Loaded at API startup"| MODEL
 ```
 
-See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram and request flow.
+The training pipeline generates the model artifact and evaluation metrics. The FastAPI application loads the trained model during startup and uses it for inference.
+
+SQLite is the verified database configuration. PostgreSQL runtime and migration behaviour remain unverified.
+
+For additional details, see [Architecture](docs/architecture.md).
+
+## Screenshots
+
+<!-- Add screenshots of the Chrome extension here -->
+
+| Extension Popup | Extension Side Panel |
+|:---:|:---:|
+| ![TrustLens extension popup](docs/images/extension-popup.png) | ![TrustLens extension side panel](docs/images/extension-sidepanel.png) |
+
 
 ## Technology Stack
 
-- **Backend:** Python 3.10+, FastAPI, SQLAlchemy 2, Pydantic v2, `bcrypt`, `python-jose`
-- **ML:** scikit-learn `1.7.2`, pandas, NumPy, joblib
-- **Frontend:** Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS
-- **Extension:** Chrome Manifest V3 (`activeTab`, `scripting`, `storage`, `sidePanel`)
+| Component | Technologies |
+|---|---|
+| Machine Learning | Python, scikit-learn, pandas, NumPy, joblib |
+| Backend | FastAPI, SQLAlchemy, Pydantic, JWT |
+| Frontend | Next.js 14, React 18, TypeScript, Tailwind CSS |
+| Browser Extension | Chrome Manifest V3, JavaScript |
+| Database | SQLite |
+| Testing | pytest, Node.js test runner, ESLint |
 
-## Repository Structure
+## Machine Learning
 
-```text
-trustlens-ai-main/
-├── .github/workflows/ci.yml
-├── api/openapi.yaml
-├── apps/
-│   ├── extension/          # Chrome MV3 extension + Node unit tests
-│   └── web/                # Next.js 14 web app
-├── db/schema.sql           # Target PostgreSQL schema (reference only)
-├── docs/
-│   ├── architecture.md
-│   ├── model-methodology.md
-│   └── limitations.md
-├── scripts/smoke_test.py   # CLI smoke test for running FastAPI server
-├── services/
-│   ├── api/                # FastAPI app, ORM models, inference, pytest suite
-│   └── ml/                 # Training pipeline, notebook, model artifact, ML tests
-├── .env.example
-├── Makefile
-├── pyproject.toml
-└── LICENSE
-```
+The classification pipeline combines two feature groups.
 
-## Prerequisites
+**Text features**
+- TF-IDF vectorization.
+- Word unigrams and bigrams.
+- Maximum vocabulary size of 10,000 features.
 
-- Python 3.10+
-- Node.js 20+ and npm
-- Google Chrome (optional, for loading `apps/extension/` unpacked)
+**Linguistic features**
+- Eight numerical features extracted from review text.
+- StandardScaler applied to the linguistic features.
 
-## Local Setup
+The combined feature representation is passed to a Logistic Regression classifier.
 
-1. **Copy environment template (optional for local SQLite dev):**
-   ```bash
-   cp .env.example .env
-   ```
-   *(In `development`, an unset `SECRET_KEY` generates an ephemeral per-process dev key. Set a strong `SECRET_KEY` when `ENVIRONMENT=production`.)*
+### Evaluation Results
 
-2. **Install backend dependencies:**
-   ```bash
-   cd services/api
-   python -m pip install -r requirements.txt
-   ```
+The model was evaluated on a balanced CG-vs-OR dataset containing 40,410 unique normalized reviews.
 
-3. **Install frontend dependencies:**
-   ```bash
-   cd apps/web
-   npm ci
-   ```
+| Metric | Test Set | 5-Fold Cross-Validation |
+|---|---:|---:|
+| Accuracy | 94.27% | 93.99% ± 0.26% |
+| F1-score | 94.23% | 93.95% ± 0.26% |
+| ROC-AUC | 98.60% | 98.50% ± 0.11% |
 
-## Running the Application
+These results apply to the dataset and classification task used during evaluation. They should not be interpreted as real-world marketplace fraud detection performance.
 
-### 1. Start the FastAPI Backend
+The CG suspicion score is derived from the model's raw class probability. It is not calibrated as a real-world fraud probability.
+
+Further details: [Model Methodology](docs/model-methodology.md).
+
+## Setup
+
+### Requirements
+
+- Python 3.10 or later
+- Node.js 20 or later
+- npm
+- Google Chrome (for the browser extension)
+
+### Clone the Repository
 
 ```bash
+git clone https://github.com/25RA/trustlens-ai.git
+cd trustlens-ai
+```
+
+### Backend
+
+Create and activate a virtual environment:
+
+```powershell
 cd services/api
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+Install dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+Start the API:
+
+```bash
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-A pre-trained `services/ml/models/review_fraud_model.joblib` artifact is included, so backend inference works immediately without downloading any dataset.
+The API runs at `http://127.0.0.1:8000`.
 
-### 2. Start the Next.js Frontend
+Health endpoint: `http://127.0.0.1:8000/health`
+
+### Frontend
+
+Open another terminal from the repository root:
 
 ```bash
 cd apps/web
+npm ci
 npm run dev
 ```
 
 Open `http://localhost:3000`.
 
-### 3. Chrome Extension Installation and Usage
+### Chrome Extension
 
-1. Open `chrome://extensions` in Chrome and enable **Developer mode**.
-2. Click **Load unpacked** and select `apps/extension/`.
-3. Ensure the FastAPI backend is running at `http://127.0.0.1:8000`.
-4. Navigate to a supported review page (for example, a Flipkart product-reviews page).
-5. Click the **TrustLens** toolbar icon on that tab (toolbar invocation grants temporary `activeTab` access for that tab).
-6. Click **Scan this page** in the popup, and optionally open **Workspace** for the detailed side panel.
+1. Start the FastAPI backend.
+2. Open `chrome://extensions` in Chrome.
+3. Enable Developer mode.
+4. Select **Load unpacked**.
+5. Select the `apps/extension/` directory.
+6. Open a supported product-review page.
+7. Click the TrustLens toolbar icon and select **Scan this page**.
 
-## Model Overview and Verified Metrics
+The toolbar action is required to grant temporary `activeTab` permission for the current tab.
 
-The included model ([`services/ml/models/review_fraud_model.joblib`](services/ml/models/review_fraud_model.joblib)) combines `TfidfVectorizer` (1–2 n-grams, 10k features) with 8 row-level linguistic features (`StandardScaler`) and `LogisticRegression` (`random_state=42`) trained on `40,410` deduplicated `CG`-vs-`OR` reviews (`32,328` train / `8,082` test).
+## Running Tests
 
-| Metric | Experiment B (Text + Linguistic) | 5-Fold Stratified CV |
-| :--- | :---: | :---: |
-| Accuracy | `0.9427` | `0.9399 ± 0.0026` |
-| F1-Score | `0.9423` | `0.9395 ± 0.0026` |
-| ROC-AUC | `0.9860` | `0.9850 ± 0.0011` |
+Run the following commands from the repository root.
 
-**Important:** These metrics reflect performance on the balanced `CG`-vs-`OR` dataset only. They are not evidence of equivalent real-world marketplace fraud detection, and `risk_score` is a raw model probability (`0–100`), not a calibrated real-world fraud probability. See [docs/model-methodology.md](docs/model-methodology.md).
-
-## Test Commands
-
-Run any command block below directly from the repository root:
+**Backend**
 
 ```bash
-# Backend tests (13 tests, isolated SQLite)
-(cd services/api && python -m pytest -v)
-
-# ML pipeline tests (2 tests, synthetic data fixture)
-python -m pytest services/ml/tests -v
-
-# Chrome extension manifest, syntax, and unit tests (12 tests)
-(cd apps/extension && \
-  node -e "JSON.parse(require('fs').readFileSync('manifest.json','utf8'))" && \
-  node --check src/shared/logic.js src/shared/ui.js src/content/content.js src/background/service-worker.js src/popup/popup.js src/sidepanel/sidepanel.js && \
-  node --test tests/extension.test.mjs)
-
-# Frontend lint, typecheck, and build
-(cd apps/web && npm run lint && npx tsc --noEmit && npm run build)
+cd services/api
+python -m pytest -v
 ```
 
-## Verification Status
+**Machine Learning**
 
-- **Automated Tests:** Backend (`13` pytest tests), ML pipeline (`2` synthetic-data pytest tests), Chrome extension (`12` Node tests + manifest/syntax checks), and Next.js (`npm run lint`, `npx tsc --noEmit`, `npm run build`) all pass.
-- **Website & Live API Checks:** Verified HTTP `200` SSR route rendering across `/`, `/dashboard`, `/products`, `/sellers`, and `/alerts`, plus live `GET /health` (`200`) and `POST /api/v1/reviews/analyze` (`200` valid / `422` invalid) responses against FastAPI. Interactive web UI click-through was not automated in a browser.
-- **Manual Chrome Extension Testing:** Verified `activeTab` toolbar scanning, Flipkart `/product-reviews/` extraction (6 individual customer reviews extracted and scored; aggregate rating summary excluded), and the redesigned **TrustLens Intelligence Console** popup and side panel in Chrome.
+```bash
+python -m pytest services/ml/tests -v
+```
 
-## Implemented vs. Preview-Only Functionality
+**Chrome Extension**
 
-| Feature | Status |
-| :--- | :--- |
-| Single-review CG-vs-OR classification (`POST /api/v1/reviews/analyze`) | **Implemented** |
-| API & model health check (`GET /health`) | **Implemented** |
-| User registration & login (`POST /api/v1/auth/register`, `/login`) | **Implemented** |
-| Live web analyzer & Chrome extension popup/side panel | **Implemented** |
-| `/dashboard`, `/products`, `/sellers`, `/alerts` pages | **Preview-only (static sample data)** |
-| Reviewer behaviour, seller anomaly, burst, and graph detection | **Not implemented** |
+```bash
+cd apps/extension
+node --test tests/extension.test.mjs
+```
 
-## Dataset Availability and Retraining
+**Frontend**
 
-- **Included model:** You can run backend inference immediately using the committed `services/ml/models/review_fraud_model.joblib`.
-- **Retraining from scratch:** The original `fake_reviews.csv` dataset is **not distributed** in this public repository because its upstream provenance and redistribution license have not been established. To retrain locally, place an independently obtained, authorized copy at `services/ml/data/fake_reviews.csv` (with columns `label` using `CG`/`OR` and `text_`) and run:
-  ```bash
-  python -m services.ml.pipelines.production_training
-  ```
+```bash
+cd apps/web
+npm run lint
+npx tsc --noEmit
+npm run build
+```
+
+## Dataset and Model
+
+The trained model is included at:
+
+`services/ml/models/review_fraud_model.joblib`
+
+It can be used for inference without downloading the original training dataset.
+
+The training dataset is not included in this repository because its upstream provenance and redistribution license have not been established.
+
+Retraining requires an independently obtained and authorized dataset with the expected `label` and `text_` columns. The expected labels are `CG` and `OR`.
+
+Training pipeline:
+
+`services/ml/pipelines/production_training.py`
+
+Experiment notebook:
+
+`services/ml/notebooks/review_fraud_experiments.ipynb`
 
 ## Limitations
 
-See [docs/limitations.md](docs/limitations.md) for full details on classification scope, stateless inference, uncalibrated probabilities, and selector/structure-dependent extension extraction.
-
-## License
-
-[MIT](LICENSE)
+- The model classifies individual review text; it does not analyze reviewer history or purchasing behaviour.
+- Seller anomaly detection, coordinated campaigns, burst detection, and graph-based detection are not implemented.
+- Dashboard, products, sellers, and alerts pages currently display static sample data.
+- Extension extraction depends on the structure of supported webpages.
+- Model confidence scores are not calibrated real-world fraud probabilities.
+- PostgreSQL runtime and migration behaviour have not been verified.
